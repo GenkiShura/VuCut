@@ -1,0 +1,69 @@
+# VuCut: build APK Android saja, hasilnya artefak untuk diunduh.
+# Bahan binary dan aset gambar diambil dari repo CanCut asli (GPL-3.0),
+# karena file binary tidak ikut ter-push lewat konektor GitHub.
+name: Build APK VuCut
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: build-apk
+  cancel-in-progress: true
+env:
+  RUSTUP_TOOLCHAIN: 1.101.0
+  GH_TOKEN: ${{ github.token }}
+defaults:
+  run:
+    shell: bash
+jobs:
+  android:
+    name: APK Android
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target/hp/aarch64-linux-android
+          key: android-${{ hashFiles('Cargo.lock') }}
+          restore-keys: android-
+      - name: Bahan dan aset dari CanCut asli
+        run: |
+          gh release download bahan-8e8eebb0d7 -R thumanggors/cancut -p cancut-bahan.zip -D target
+          python alat/bahan.py buka target/cancut-bahan.zip
+          dasar=https://raw.githubusercontent.com/thumanggors/cancut/19df7582377773feab89ee94f662c24a063e5dd1
+          python -c "import base64,pathlib; [pathlib.Path(f).write_bytes(base64.b64decode(pathlib.Path(f+'.b64').read_text())) for f in ['assets/logo.png','assets/logo-asli.png','assets/logo-v.png','assets/kursor.png','assets/capcut.png','assets/vucut.ico','android/res/drawable-xxxhdpi/ikon_depan.png']]"
+          curl -fsSL $dasar/src/jaring.bin -o src/jaring.bin
+      - name: Nomor versi
+        run: |
+          versi=$(python alat/versi.py nomor "$GITHUB_RUN_NUMBER")
+          python alat/versi.py pasang "$versi" "https://github.com/${{ github.repository }}"
+          echo "VERSI=$versi" >> "$GITHUB_ENV"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - name: Alat Android
+        run: |
+          rustup target add aarch64-linux-android
+          S="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager.bat"
+          yes | "$S" --licenses > /dev/null || true
+          "$S" "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358" > /dev/null
+          echo "VUCUT_SDK=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "VUCUT_JDK=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+      - name: Kunci tanda tangan sementara
+        run: |
+          mkdir -p rahasia
+          python -c "import secrets; open('rahasia/android-sandi.txt','w').write(secrets.token_urlsafe(32))"
+          "$JAVA_HOME_17_X64/bin/keytool.exe" -genkeypair -keystore rahasia/android.p12 -storetype PKCS12 \
+            -storepass:file rahasia/android-sandi.txt -alias vucut -keyalg RSA -keysize 3072 \
+            -validity 18250 -dname "CN=VuCut"
+      - name: Buat APK
+        run: python android/buat.py --tanpa-daftar
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vucut-apk
+          path: dist/VuCut-*.apk
+          compression-level: 0
+          if-no-files-found: error
