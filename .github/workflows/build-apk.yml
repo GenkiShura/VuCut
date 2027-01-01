@@ -1,7 +1,7 @@
-# VuCut: build APK Android saja, hasilnya artefak untuk diunduh.
+# VuCut: build APK Android dan installer Windows, hasilnya artefak untuk diunduh.
 # Bahan binary dan aset gambar diambil dari repo CanCut asli (GPL-3.0),
 # karena file binary tidak ikut ter-push lewat konektor GitHub.
-name: Build APK VuCut
+name: Build VuCut
 on:
   workflow_dispatch:
   push:
@@ -65,5 +65,39 @@ jobs:
         with:
           name: vucut-apk
           path: dist/VuCut-*.apk
+          compression-level: 0
+          if-no-files-found: error
+
+  windows:
+    name: Installer Windows
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target/release
+          key: windows-${{ hashFiles('Cargo.lock') }}
+          restore-keys: windows-
+      - name: Bahan dan aset dari CanCut asli
+        run: |
+          gh release download bahan-8e8eebb0d7 -R thumanggors/cancut -p cancut-bahan.zip -D target
+          python alat/bahan.py buka target/cancut-bahan.zip
+          dasar=https://raw.githubusercontent.com/thumanggors/cancut/19df7582377773feab89ee94f662c24a063e5dd1
+          python -c "import base64,pathlib; [pathlib.Path(f).write_bytes(base64.b64decode(pathlib.Path(f+'.b64').read_text())) for f in ['assets/logo.png','assets/logo-asli.png','assets/logo-v.png','assets/kursor.png','assets/capcut.png','assets/vucut.ico','android/res/drawable-xxxhdpi/ikon_depan.png']]"
+          curl -fsSL $dasar/src/jaring.bin -o src/jaring.bin
+      - name: Nomor versi
+        run: |
+          versi=$(python alat/versi.py nomor "$GITHUB_RUN_NUMBER")
+          python alat/versi.py pasang "$versi" "https://github.com/${{ github.repository }}"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - name: Buat installer Windows
+        run: python installer/buat.py vendor/nsis --tanpa-daftar
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vucut-windows
+          path: dist/VuCut-Setup-*.exe
           compression-level: 0
           if-no-files-found: error
